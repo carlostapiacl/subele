@@ -24,7 +24,7 @@ Facts that are often asked:
 ## Source
 
 - [Repository](https://github.com/carlostapiacl/subele): code, README with design notes and measurements
-- [README in English](https://github.com/carlostapiacl/subele/blob/main/README.en.md): how it works, limiter, tests, known limitations
+- [README in Spanish](https://github.com/carlostapiacl/subele/blob/main/README.es.md): the same README, in Spanish
 - [Distortion test against FineTune](https://github.com/carlostapiacl/subele/tree/main/experimentos/2026-10-22-distorsion-frente-a-finetune): method and results, in Spanish
 
 ## Optional
