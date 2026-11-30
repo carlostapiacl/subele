@@ -2,244 +2,240 @@
 
 [![test](https://github.com/carlostapiacl/subele/actions/workflows/test.yml/badge.svg)](https://github.com/carlostapiacl/subele/actions/workflows/test.yml)
 [![license](https://img.shields.io/badge/license-MIT-222)](LICENSE)
-[![macOS](https://img.shields.io/badge/macOS-14.2%2B-222)](#requisitos)
-[![sin dependencias](https://img.shields.io/badge/dependencias-0-222)](Package.swift)
+[![macOS](https://img.shields.io/badge/macOS-14.2%2B-222)](#requirements)
+[![no dependencies](https://img.shields.io/badge/dependencies-0-222)](Package.swift)
 
-**Español** · [English](README.en.md)
+**English** · [Español](README.es.md)
 
-**Sube macOS más allá del 100% sin instalar drivers, y sin que suene a parlante
-reventado.**
+**Turn macOS past 100% without installing a driver, and without it sounding like a
+blown speaker.**
 
-Una app de barra de menú. Mueves el slider, el sistema suena más fuerte. Lo raro
-está abajo: ninguna extensión de kernel, ningún driver de audio, y tu dispositivo
-de salida por defecto nunca queda secuestrado.
+A menu bar app. Move the slider, the system gets louder. What is unusual is
+underneath: no kernel extension, no audio driver, and your default output device
+is never taken over.
 
-Es gratis y de código abierto. Si te sirve, [se agradece una donación](https://paypal.me/carlostapiacl);
-si no, úsala igual. *(Antes se llamaba audio-booster.)*
+It is free and open source. If it helps you, [a donation is appreciated](https://paypal.me/carlostapiacl);
+if not, use it anyway. *(It used to be called audio-booster.)*
 
-<p align="center"><img src="docs/screenshot-ecualizador.png" width="640" alt="El menú de Subele con el ecualizador gráfico abierto"></p>
+<p align="center"><img src="docs/screenshot-ecualizador.png" width="640" alt="Subele's menu with the graphical equalizer open"></p>
 
 ---
 
-## Por qué existe
+## Why this exists
 
-Durante una década los amplificadores de volumen de macOS funcionaron igual.
-Boom 3D, eqMac y el resto instalan un `AudioServerPlugIn` en
-`/Library/Audio/Plug-Ins/HAL`, se ponen como salida por defecto del sistema y
-pasan el audio hacia el hardware real. Eso implica un driver que firmar, un
-instalador, `sudo`, tu salida secuestrada sin avisar, y algo que se rompe cada vez
-que Apple saca una actualización.
+For a decade, volume boosters on macOS all worked the same way. Boom 3D,
+eqMac and the rest install an `AudioServerPlugIn` into
+`/Library/Audio/Plug-Ins/HAL`, make themselves the system's default output
+device, and pass audio through to the real hardware. That means a driver to sign,
+an installer, `sudo`, your output device quietly hijacked, and something that
+breaks every time Apple ships an OS update.
 
-**macOS 14.2 volvió todo eso innecesario.** `AudioHardwareCreateProcessTap` es una
-API pública que captura lo que otros procesos están reproduciendo, sin driver de
-por medio. Este proyecto está construido sobre eso, y no es el único:
-[FineTune](https://github.com/ronitsingh10/FineTune) también usa taps y hace mucho
-más (volumen por app, ruteo, AutoEQ). Lo que separa a Subele es cómo sube.
+**macOS 14.2 made all of that unnecessary.** `AudioHardwareCreateProcessTap` is a
+public API that captures what other processes are playing — no driver involved.
+This project is built on it, and it is not the only one:
+[FineTune](https://github.com/ronitsingh10/FineTune) also uses taps and does far
+more (per-app volume, routing, AutoEQ). What sets Subele apart is how it boosts.
 
-|  | boosters con driver | Subele |
+|  | driver-based boosters | Subele |
 | --- | --- | --- |
-| Instala driver | sí, con `sudo` | no |
-| Toma la salida por defecto | sí | **no** |
-| Desinstalar | sacar el driver | borrar la app |
+| Installs a driver | yes, with `sudo` | no |
+| Takes over default output | yes | **no** |
+| Uninstall | driver removal | delete the app |
 
-Multiplicar una señal por tres significa que todo lo que pasaba de un tercio de
-escala se pasa del máximo, y hay que hacer algo con eso. Recortar o redondear cada
-muestra que se pasa, que es lo que hace un *soft clipper*, deforma la onda, y de
-ahí sale ese sonido fino y a lata del "volumen aumentado". Un limitador que ve el pico antes de que
-llegue baja la ganancia entera y no deforma nada. Con un seno de 1 kHz a 400 %, el
-soft limiter que publica FineTune da 23 % de distorsión armónica entrando a −6 dBFS
-(`Tools/thd-softclip.py`); Subele da 0,0004 % con la misma señal (test
-`boostingDoesNotDistort`). Es una señal de prueba, y todavía falta medirlo
-grabando la salida de cada app (por confirmar).
+Multiplying a signal by three means everything above a third of full scale goes
+over, and something has to be done about it. Clipping or rounding off every
+sample that goes over, which is what a *soft clipper* does, bends the waveform, and
+that is where the thin, tinny "boosted" sound comes from. A limiter that sees the peak before it arrives turns
+the whole gain down and bends nothing. With a 1 kHz sine at 400%, the soft
+limiter FineTune publishes gives 23% harmonic distortion going in at −6 dBFS
+(`Tools/thd-softclip.py`); Subele gives 0.0004% with the same signal (test
+`boostingDoesNotDistort`). It is a test signal, and recording each
+app's actual output is still to be done (to be confirmed).
 
-## Cómo funciona
+## How it works
 
 ```
-procesos del sistema ──┐
-                       ├──→ [ process tap ] ──→ IOProc ──→ ganancia
-                       │      silenciado                       ↓
-                       │      al tapearse                 ecualizador
-                       │                                       ↓
-                       │                         compresor + makeup   (modo Voz)
-                       │                                       ↓
-                       │                    limitador brickwall, 3 ms de lookahead
-                       │                                       ↓
-este proceso ──────────┴──── excluido del tap ────→ dispositivo de salida
+system processes ──┐
+                   ├──→ [ process tap ] ──→ IOProc ──→ gain
+                   │      muted when                     ↓
+                   │       tapped                    equalizer
+                   │                                     ↓
+                   │                     compressor + makeup   (Voice mode)
+                   │                                     ↓
+                   │                    brickwall limiter, 3 ms lookahead
+                   │                                     ↓
+this process ──────┴──── excluded from the tap ────→ output device
 ```
 
-1. Un **process tap** captura todo lo que va al dispositivo de salida por defecto,
-   con nuestro propio proceso excluido — si no, lo que escribimos se capturaría y
-   volvería a entrar. `muteBehavior = .mutedWhenTapped` silencia el camino
-   original, así el audio se escucha una vez, a través nuestro.
-2. Un **dispositivo agregado privado** junta el tap (entrada) con el hardware real
-   (salida), así un solo callback del IOProc tiene las dos puntas.
-3. El callback procesa y escribe de vuelta.
+1. A **process tap** captures everything heading for the default output device,
+   with our own process excluded — otherwise what we write would be captured and
+   fed straight back in. `muteBehavior = .mutedWhenTapped` silences the original
+   path, so the audio is heard once, through us.
+2. A **private aggregate device** pairs the tap (input) with the real hardware
+   (output), so one IOProc callback holds both ends.
+3. The callback processes and writes back.
 
-Dos detalles que no se ven en el diagrama:
+Two details the diagram doesn't show:
 
-- **El agregado trae también las entradas del hardware.** Si la salida es una
-  interfaz USB o unos audífonos con micrófono, la entrada del callback es
-  "micrófono + tap", con el micrófono primero. El motor ubica qué buffers son del
-  tap (`IORenderer.tapBufferRange`) y lee solo esos: tomar el primero reproducía
-  el micrófono por los parlantes.
-- **Todo lo que se puede rechazar se rechaza antes de crear el tap.** El formato
-  de la salida (float32 nativo, hasta 32 canales) se valida primero; mientras no
-  hay tap el sistema suena como siempre. Si algo falla después, la cadena se
-  desarma entera y el tap se destruye, que es lo que devuelve el audio.
+- **The aggregate also carries the hardware's inputs.** If the output is a USB
+  interface or a headset with a microphone, the callback's input is "microphone
+  + tap", microphone first. The engine locates which buffers belong to the tap
+  (`IORenderer.tapBufferRange`) and reads only those: taking the first one played
+  the microphone through the speakers.
+- **Everything that can be rejected is rejected before the tap exists.** The
+  output format (native float32, up to 32 channels) is validated first; while
+  there is no tap the system sounds as usual. If anything fails later, the whole
+  chain is torn down and the tap destroyed, which is what gives the audio back.
 
-`start` y `stop` corren en una cola propia (`EngineController`), nunca en la de
-la interfaz: CoreAudio puede bloquearse, y el menú tiene que seguir respondiendo
-para decirlo. Un watchdog revisa que el IOProc siga girando y, si se detiene,
-rehace la cadena: un tap que silencia a todos con un IOProc parado es un Mac mudo.
+`start` and `stop` run on their own queue (`EngineController`), never on the UI
+one: CoreAudio can block, and the menu has to keep responding to say so. A
+watchdog checks that the IOProc keeps turning and rebuilds the chain if it stops:
+a tap muting everyone with a stalled IOProc is a silent Mac.
 
-La salida por defecto del sistema nunca cambia. El menú de volumen sigue diciendo
-"MacBook Pro (bocinas)", porque siguen siendo las bocinas del MacBook Pro.
+The system's default output device never changes. The volume menu still says
+"MacBook Pro Speakers", because it still *is* the MacBook Pro speakers.
 
-## El limitador
+## The limiter
 
-Esta es la parte por la que vale la pena leer el código.
+This is the part worth reading the source for.
 
-1. La señal se retrasa 3 ms.
-2. Para cada frame que entra se calcula la ganancia que ese frame necesitaría para
-   no pasar el techo.
-3. Una **cola monótona** mantiene el mínimo corrido de esas ganancias sobre toda
-   la ventana de lookahead, en O(1) amortizado por muestra.
-4. El frame que sale de la línea de retardo se multiplica por la ganancia más baja
-   que vaya a exigir cualquier frame entre él y el presente.
+1. The signal is delayed by 3 ms.
+2. For every incoming frame, the gain that frame would need in order to stay
+   under the ceiling is computed.
+3. A **monotonic queue** keeps the running minimum of those gains across the
+   whole lookahead window, amortised O(1) per sample.
+4. The frame leaving the delay line is multiplied by the lowest gain any frame
+   between it and the present will require.
 
-El paso 3 es el que es fácil de errar, y este proyecto lo erró primero. Suavizar
-la ganancia con ataque y release en vez de tomar el mínimo de la ventana deja que
-el release vaya subiendo la ganancia durante esos 3 ms. El limitador entonces
-desborda unos 0,3 dB — suficiente para llegar a fondo de escala y clipear, en
-silencio, justo en los transitorios fuertes que uno quería proteger. Con el mínimo
-de la ventana, desbordar es imposible por construcción y no por haber ajustado
-constantes hasta que se viera bien.
+Step 3 is the one that is easy to get wrong, and this project got it wrong first.
+Smoothing the gain with an attack and a release instead of taking the window
+minimum lets the release creep the gain back up during those 3 ms. The limiter
+then overshoots by about 0.3 dB — enough to hit full scale and clip, quietly, on
+exactly the loud transients you were trying to protect. With the window minimum,
+overshoot is impossible by construction rather than by tuning constants until it
+looks fine.
 
-Hay un test para eso: una señal que salta de silencio a fondo de escala con 400%
-de ganancia aterriza en el techo, no lo atraviesa.
+There is a test for it: a signal that jumps from silence to full scale at 400%
+gain lands on the ceiling, not through it.
 
-**El techo es de true peak, no solo de muestras.** Entre dos muestras bajo el
-techo, la onda que reconstruye el conversor puede pasarlo: un seno a un cuarto de
-la frecuencia de muestreo con fase de 45° tiene todas sus muestras a −3 dBFS y
-llega a 0 dBFS de verdad. El paso 2 mira la muestra y tres puntos interpolados
-hasta la siguiente (sobremuestreo ×4, como ITU-R BS.1770) y calcula la ganancia
-contra el mayor. Es una estimación hecha con un interpolador de 12 muestras, y el test de ese
-seno exige que la salida quede a 0,1 dB del techo.
+**The ceiling is true peak, not just sample peak.** Between two samples under the
+ceiling, the waveform the converter reconstructs can exceed it: a sine at a
+quarter of the sample rate with a 45° phase has every sample at −3 dBFS and
+really reaches 0 dBFS. Step 2 looks at the sample and three interpolated points
+up to the next one (×4 oversampling, as in ITU-R BS.1770) and computes the gain
+against the largest. It is an estimate made with a 12-tap interpolator, and the
+test for that sine requires the output to land within 0.1 dB of
+the ceiling.
 
-La ganancia del slider tampoco salta: persigue al valor nuevo en unos 10 ms, así
-pasar de 100% a 400% no hace clic.
+The slider's gain doesn't jump either: it chases the new value over about 10 ms,
+so going from 100% to 400% doesn't click.
 
-## Modos
+## Modes
 
-- **Música** — solo ganancia y limitación. Dinámica intacta: lo que sonaba
-  fuerte respecto de lo que sonaba bajo sigue igual. **Con la ganancia en 100%
-  casi no hace nada, a propósito**: solo toca los picos que ya vengan sobre el
-  techo de −0,3 dBFS, que en material bien masterizado son pocos o ninguno. Se
-  nota al subir, cuando el limitador empieza a trabajar. El panel lo dice debajo del selector, porque fue lo primero que
-  preguntó alguien que la probó.
-- **Voz** — agrega compresión con makeup automático, que sube lo bajo en vez de
-  aplastar lo alto. Para voz, llamadas y video con audio flojo. Este sí se nota
-  en 100%.
+- **Music** — gain and limiting only. Dynamics untouched; what was loud relative
+  to what was quiet still is. **At 100% gain it barely does anything, on purpose**:
+  it only touches peaks already above the −0.3 dBFS ceiling, which in
+  well-mastered material are few or none. You hear it once you go higher and the
+  limiter starts working. The panel says so
+  under the switch, because it was the first thing someone asked after trying it.
+- **Voice** — adds compression with automatic makeup gain, lifting quiet parts
+  instead of flattening loud ones. For speech, calls, and video with weak audio.
+  This one is audible at 100%.
 
-(En versiones anteriores se llamaban *Transparente* y *Loudness*.)
+(Earlier versions called them *Transparent* and *Loudness*.)
 
-El makeup no es un detalle, es la razón misma de poner un compresor ahí. Un
-compresor sin makeup hace el audio *más bajo*. La primera versión de este DSP
-salió con ese error y medía más bajo a 300% de ganancia que a 100%. También hay un
-test que lo deja clavado.
+Makeup gain is not a refinement, it is the whole point of putting a compressor
+there. A compressor without makeup makes audio *quieter*. The first version of
+this DSP shipped that mistake and measured quieter at 300% gain than at 100%.
+There is a test pinning that down too.
 
-## Ecualizador
+## Equalizer
 
-Cinco bandas, ±12 dB: un shelf de graves en 60 Hz, campanas en 250 Hz, 1 kHz y
-4 kHz, y un shelf de agudos en 12 kHz. Son biquads del cookbook de Robert
-Bristow-Johnson con estado en doble precisión, y van **antes** del compresor y del
-limitador: subir los graves agrega energía, y puesto ahí el limitador ve ese pico
-como cualquier otro en vez de dejarlo clipear.
+Five bands, ±12 dB: a low shelf at 60 Hz, peaks at 250 Hz, 1 kHz and 4 kHz, and a
+high shelf at 12 kHz. They are Robert Bristow-Johnson cookbook biquads with
+double-precision state, and they sit **before** the compressor and limiter:
+boosting bass adds energy, and placed there the limiter sees that peak like any
+other instead of letting it clip.
 
-Se maneja como gráfico: la curva de respuesta real —calculada con los mismos
-biquads que procesan el audio, así que lo que se ve es lo que suena— con un punto
-por banda que se arrastra, doble clic para volverlo a cero y la rueda del mouse
-para ajuste fino. Detrás corre el espectro de lo que está sonando (FFT de 4096
-puntos con Accelerate, en el hilo de la interfaz y solo con el ecualizador
-abierto). Trae presets como punto de partida: Plano, Más graves, Voz clara, Más
-brillo, Noche y Parlantes de laptop.
+It is driven as a graph: the real response curve — computed from the same
+biquads that process the audio, so what you see is what you hear — with one
+draggable point per band, double-click to reset it and the scroll wheel for fine
+adjustment. Behind it runs a spectrum of what is playing (4096-point FFT with
+Accelerate, on the UI thread and only while the equalizer is open). Presets give a
+starting point: Flat, More bass, Clear voice, Brighter, Night and Laptop speakers.
 
-Con todas las bandas en 0 dB la salida es idéntica bit a bit a la entrada. Hay un
-test para eso, otro que comprueba que cada banda sube lo que dice y otro que lo
-pone todo a +12 dB en cinco frecuencias de muestreo para ver que nada se vuelva
-inestable.
+With every band at 0 dB the output is bit-identical to the input. There is a test
+for that, one checking each band boosts by what it says, and one that pushes
+everything to +12 dB at five sample rates to make sure nothing goes unstable.
 
-## Frecuencia de muestreo
+## Sample rate
 
-El menú **Frecuencia de muestreo** cambia la salida entre las frecuencias que
-acepte el dispositivo (44,1, 48, 96 kHz…), lo mismo que hacerlo en Configuración
-de Audio MIDI, pero sin saber que esa app existe. El cambio es para todo el
-sistema (las otras apps que usan ese dispositivo también pasan a esa frecuencia,
-y el menú lo avisa), y la cadena se rehace sola cuando el dispositivo lo termina de aplicar,
-también si se cambia desde afuera.
+The **Sample Rate** menu switches the output between the rates the device accepts
+(44.1, 48, 96 kHz…), the same as doing it in Audio MIDI Setup, without having to
+know that app exists. The change is system-wide (other apps using that device switch rate too, and
+the menu says so), and the chain rebuilds itself
+once the device has applied it, including when it is changed from elsewhere.
 
-Lo que gana y lo que no: subir de 44,1 a 96 kHz no le agrega detalle a una
-grabación de 44,1. Lo que puede cambiar es que macOS deje de convertir de
-frecuencia y que la interfaz suene distinto a la frecuencia que prefiere. Hay
-gente que lo nota mucho, y antes había que ir a buscarlo a una app escondida.
+What it does and does not buy you: going from 44.1 to 96 kHz adds no detail to a
+44.1 kHz recording. What can change is that macOS stops resampling and that the
+interface sounds different at its preferred rate. Some people hear it clearly, and
+it used to live in a hidden app.
 
-## Latencia
+## Latency
 
-La cadena cuesta unos **dos períodos de buffer más los 3 ms de lookahead**. Esa
-proporción se mantuvo en todos los tamaños de buffer medidos, así que el tamaño de
-buffer es la única palanca que la mueve de verdad. Medido sobre los timestamps del
-propio IOProc, no estimado:
+The chain costs about **two buffer periods plus the 3 ms lookahead**. That ratio
+held across every buffer size measured, so buffer size is the one lever that
+actually moves it. Measured on the IOProc's own timestamps, not estimated:
 
-| buffer | latencia agregada |
+| buffer | added latency |
 | --- | --- |
-| 128 frames | 8,8 ms |
-| **256 frames (default)** | **14,6 ms** |
-| 512 frames (lo que elige CoreAudio) | 26,2 ms |
+| 128 frames | 8.8 ms |
+| **256 frames (default)** | **14.6 ms** |
+| 512 frames (what CoreAudio picks) | 26.2 ms |
 
-A la música no le va a importar en ninguno de los tres. Al video puede que sí:
-26 ms es más o menos donde el desfase de labios empieza a notarse, y por eso el
-default es 256 y no lo que CoreAudio entrega solo. El ajuste está en **Latencia**,
-dentro del menú.
+Music will not care at any of these. Video might: 26 ms is around where lip sync
+starts being noticeable, which is why the default is 256 rather than whatever
+CoreAudio hands you. The setting lives under **Latency** in the menu.
 
-## Idioma
+## Language
 
-La interfaz viene en español e inglés, con selector en el menú (**Idioma**). Por
-defecto sigue al idioma del sistema. La consola usa el mismo ajuste.
+The interface ships in English and Spanish, with a picker in the menu
+(**Language**). It follows the system language by default. The console uses the
+same setting.
 
-## Requisitos
+## Requirements
 
-macOS 14.2 o posterior, Intel o Apple Silicon (el `.dmg` trae un binario
-universal), y la cadena de herramientas de Swift para compilar. Las Command Line
-Tools de Xcode alcanzan: este proyecto se compila sin Xcode.
+macOS 14.2 or later, Intel or Apple Silicon (the `.dmg` ships a universal
+binary), and the Swift toolchain to build it. Xcode Command Line Tools are enough —
+this project is built without Xcode.
 
-## Instalación
+## Install
 
-### Descargar
+### Download
 
-> Gratis. Si te sirve: [donar por PayPal](https://paypal.me/carlostapiacl).
+> Free. If it helps: [donate via PayPal](https://paypal.me/carlostapiacl).
 
-Baja el `.dmg` de la [última versión](https://github.com/carlostapiacl/subele/releases/latest),
-ábrelo y arrastra **Subele** a Aplicaciones.
+Grab the `.dmg` from the [latest release](https://github.com/carlostapiacl/subele/releases/latest),
+open it and drag **Subele** to Applications.
 
-**La primera vez macOS la va a bloquear.** La app está firmada ad-hoc pero **no
-notarizada**: notarizar exige una cuenta de Apple Developer de pago (USD 99 al
-año). Vas a ver *"Apple no pudo verificar que esté libre de malware"*. Para
-destrabarla, una de estas dos:
+**macOS will block it the first time.** The app is ad-hoc signed but **not
+notarised** — notarisation requires a paid Apple Developer account (USD 99/year).
+You will see *"Apple could not verify this app is free of malware"*. To get past
+it, either:
 
-- **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el aviso sobre
-  Subele y toca **Abrir igualmente**.
-- O en la Terminal:
+- **System Settings → Privacy & Security**, scroll to the notice about Subele
+  and click **Open Anyway**.
+- Or in Terminal:
   ```bash
   xattr -d com.apple.quarantine "/Applications/Subele.app"
   ```
 
-En macOS 15 el viejo truco de Control-clic → Abrir ya no alcanza; hay que pasar
-por Ajustes del Sistema.
+On macOS 15 the old Control-click → Open trick is no longer enough; you have to go
+through System Settings.
 
-### Compilar
+### Build it yourself
 
-Si prefieres no confiar en un binario sin notarizar, son unos
-segundos:
+If you would rather not trust an un-notarised binary — fair — it takes seconds:
 
 ```bash
 git clone https://github.com/carlostapiacl/subele
@@ -248,63 +244,62 @@ cd subele
 open "Subele.app"
 ```
 
-`build-app.sh` compila release, corre los tests, genera el ícono, arma el `.app` a
-mano (SwiftPM no produce bundles) y lo firma ad-hoc. La firma ad-hoc alcanza para
-correrlo en la máquina que lo compiló; distribuirlo pediría un certificado
-Developer ID y notarización.
+`build-app.sh` builds release, runs the tests, generates the icon, assembles the
+`.app` by hand (SwiftPM does not produce bundles) and signs it ad-hoc. Ad-hoc
+signing is enough to run it on the machine that built it; distributing it would
+need a Developer ID certificate and notarisation.
 
-`Tools/make-dmg.sh` arma el `.dmg` descargable, y el workflow `release.yml` lo
-publica solo al empujar una etiqueta `v*`: compila en GitHub, no en una máquina
-personal, publica el SHA-256 de cada `.dmg` y una atestación de procedencia que
-ata el archivo a este repositorio y a este workflow. Para verificar uno
-descargado:
+`Tools/make-dmg.sh` builds the downloadable `.dmg`, and the `release.yml`
+workflow publishes it on its own when a `v*` tag is pushed: it builds on GitHub,
+not on a personal machine, and publishes each `.dmg`'s SHA-256 plus a provenance
+attestation tying the file to this repository and this workflow. To verify a
+download:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt
 gh attestation verify subele-*.dmg --repo carlostapiacl/subele
 ```
 
-No reemplaza la notarización de Apple, pero deja comprobar que el `.dmg` salió de
-este código. La 0.2.2 se compiló a mano y no tiene atestación; sí tiene SHA-256. Las Actions del workflow van fijadas por SHA y cada job tiene solo
-los permisos que usa.
+It does not replace Apple's notarisation, but it lets you check the `.dmg` came
+from this code. 0.2.2 was built by hand and has no attestation; it does have SHA-256. The workflow's Actions are pinned by SHA and each job has only
+the permissions it uses.
 
-El ícono se genera por código en `Tools/make-icon.swift`, así que se revisa en
-diff como cualquier otro archivo en vez de ser un binario opaco. Dibuja un dial
-que pasa del máximo —arco blanco hasta el tope, ámbar siguiendo más allá— con un
-parlante al centro. El ámbar es el mismo color que usa el medidor cuando el
-limitador trabaja. El de la barra de menú repite la idea en monocromo: **el arco
-sigue más allá del tope solo cuando la ganancia pasa de 100%**, así se sabe de un
-vistazo si está amplificando. El porcentaje aparece al lado.
+The icon is generated by code in `Tools/make-icon.swift`, so it reviews in a diff
+like any other file instead of being an opaque binary. It draws a dial turned past
+its maximum — white up to the limit, amber continuing beyond it — with a speaker at
+the centre. The amber is the same colour the meter uses while the limiter is
+working. The menu bar icon repeats the idea in monochrome: **the arc continues past the
+limit only when gain is above 100%**, so you can tell at a glance whether it is
+boosting. The percentage sits next to it.
 
-## Uso
+## Usage
 
-<p align="center"><img src="docs/screenshot-menu.png" width="300" alt="El menú de Subele"></p>
+<p align="center"><img src="docs/screenshot-menu.png" width="300" alt="Subele's menu"></p>
 
-Aparece un ícono de parlante en la barra de menú. Al abrirlo: el dispositivo de
-salida y su formato, un medidor de nivel que se pone naranja mientras el limitador
-trabaja, un slider de 50 a 400%, el selector de modo con lo que hace cada uno, y los menús
-de latencia, frecuencia de muestreo, ecualizador e idioma.
+A speaker icon appears in the menu bar. Opening it gives you the output device and
+format, a level meter that turns orange while the limiter is working, a 50–400%
+slider, the mode switch with what each one does, and menus for latency, sample
+rate, equalizer and language.
 
-La ganancia, el modo, el ecualizador, la latencia y el idioma se guardan entre
-sesiones. La frecuencia de muestreo no la guarda la app: es del dispositivo, y
-macOS ya la recuerda.
+Gain, mode, equalizer, latency and language persist between launches. The sample
+rate is not stored by the app: it belongs to the device, and macOS remembers it.
 
-Todo lo que cruza entre la interfaz y el hilo de audio —ganancia, modo, bandas
-del ecualizador y medidores— pasa por atómicos (`Sources/CAtomics`, porque el
-`Atomic` de Swift exige macOS 15).
+Everything that crosses between the UI and the audio thread — gain, mode,
+equalizer bands and meters — goes through atomics (`Sources/CAtomics`, because
+Swift's `Atomic` needs macOS 15).
 
-Un binario, dos caras — el bundle `.app` solo lo envuelve:
+One binary, two faces — the `.app` bundle just wraps it:
 
 ```bash
-subele              # app de barra de menú
-subele --cli        # consola interactiva
+subele              # menu bar app
+subele --cli        # interactive console
 subele --cli --buffer 128
 subele --help
 ```
 
-`SUBELE_TRACE=1` traza cada paso del arranque a stderr. Las llamadas a CoreAudio
-pueden bloquearse indefinidamente sin devolver error, y con stdout bufferizado un
-cuelgue así no deja ningún rastro.
+`SUBELE_TRACE=1` traces every startup step to stderr. CoreAudio calls can block
+indefinitely without returning an error, and when stdout is buffered such a hang
+leaves no trace at all.
 
 ## Tests
 
@@ -312,103 +307,107 @@ cuelgue así no deja ningún rastro.
 swift test
 ```
 
-Ningún test toca hardware: el DSP es procesamiento de señal puro, y el motor corre
-sobre una HAL simulada (`Tests/BoosterKitTests/FakeAudioHAL.swift`). Sin
-dispositivo de audio, sin tap, sin permisos, así que corren en CI igual que en
-un laptop. Eso es
-deliberado: medir por los parlantes no sirve, porque cualquier otra cosa que suene
-en la máquina se mezcla en el tap y contamina el medidor. Se perdieron dos rondas
-de mediciones por música de fondo antes de que los tests se fueran del hardware.
+No test touches hardware: the DSP is pure signal processing, and the engine runs
+on a simulated HAL (`Tests/BoosterKitTests/FakeAudioHAL.swift`). No audio device,
+no tap, no permissions, so they run on CI exactly as they do on a laptop. That is
+deliberate: measuring through the speakers is useless, because anything else
+playing on the machine mixes into the tap and contaminates the meter. Two rounds
+of measurements were lost to background music before the tests moved off the
+hardware.
 
-Lo que dejan clavado: ganancia exacta mientras haya headroom, el limitador
-llegando al techo pero nunca pasándolo, transitorios de silencio a fondo de
-escala, salida idéntica bit a bit entre bloques de 32 y de 1024, el ecualizador
-plano sin tocar un bit y cada banda subiendo lo que dice, conteos de canales
-de mono a 32, la curva dibujada coincidiendo con un seno filtrado
-de verdad, el analizador de espectro ubicando un tono, NaN o infinito llegando a la entrada sin matar la
-cadena, picos entre muestras limitados, y la ganancia cambiando en rampa.
+What they pin down: exact gain while there is headroom, the limiter reaching the
+ceiling but never passing it, transients from silence to full scale, bit-identical
+output across block sizes from 32 to 1024, a flat equalizer leaving every bit
+alone and each band boosting by what it says, channel counts from
+mono to 32, the drawn curve matching a really filtered sine,
+the spectrum analyser locating a tone,
+NaN or infinity arriving in the input without killing the chain, inter-sample
+peaks being limited, and gain changes ramping.
 
-Y del motor, sobre la HAL simulada: una interfaz dúplex que nunca reproduce el
-micrófono, un buffer nulo que no silencia a los demás, callbacks más largos que
-el buffer de trabajo, formatos incompatibles (16 bits, float64, big-endian, más
-de 32 canales) rechazados antes de crear el tap, un agregado que tarda en estar
-listo, un `AudioDeviceStop` que falla sin dejar memoria liberada bajo un
-callback vivo, cien arranques y paradas sin perder recursos, y el watchdog
-rehaciendo la cadena cuando el IOProc se detiene, o rindiéndose si no sirve.
+And for the engine, on the simulated HAL: a duplex interface that never plays the
+microphone, a null buffer that doesn't silence the others, callbacks longer than
+the work buffer, incompatible formats (16-bit, float64, big-endian, more than 32
+channels) rejected before the tap exists, an aggregate that takes a while to get
+ready, an `AudioDeviceStop` that fails without leaving freed memory under a live
+callback, a hundred starts and stops without leaking, and the watchdog rebuilding
+the chain when the IOProc stalls, or giving up when that doesn't help.
 
-Lo que **no** cubren y queda para hardware real (por confirmar): interfaces USB
-dúplex concretas, desconectar un Bluetooth mientras suena, y el arranque sin
-permiso de captura.
+What they do **not** cover, left for real hardware (to be confirmed): specific
+duplex USB interfaces, unplugging Bluetooth mid-playback, and starting without
+capture permission.
 
-## Limitaciones conocidas
+## Known limitations
 
-- **Otro booster con driver lo cuelga.** Si eqMac o Boom 3D está corriendo, es
-  dueño de la salida por defecto, así que tapeamos *su* dispositivo virtual, que a
-  su vez está pasando audio. `AudioDeviceCreateIOProcIDWithBlock` entonces bloquea
-  para siempre sin dar error. Hay que cerrarlo primero.
-- **AirPlay, sin confirmar.** Los parlantes AirPlay tienen su propio buffer de
-  unos dos segundos y no está probado que el dispositivo agregado los acepte como
-  salida (por confirmar). Un Bluetooth sí funciona.
-- **El modo Voz sube el piso de ruido**, porque el makeup también se aplica
-  cuando no hay señal. Es inherente al modo, no un defecto.
-- **No arranca al iniciar sesión.** A propósito: no se instala un elemento de
-  arranque sin que lo pidan.
+- **Another driver-based booster will deadlock it.** If eqMac or Boom 3D is
+  running it owns the default output device, so we tap *its* virtual device,
+  which is itself passing audio through. `AudioDeviceCreateIOProcIDWithBlock`
+  then blocks forever with no error. Quit it first.
+- **AirPlay, unconfirmed.** AirPlay speakers keep their own buffer of about two
+  seconds and it has not been tested whether the aggregate device accepts them as
+  an output (to be confirmed). Bluetooth works.
+- **Voice mode raises the noise floor**, since makeup applies when there is no
+  signal too. Inherent to the mode, not a defect.
+- **It does not start at login.** Deliberate: no login item is installed without
+  being asked for.
 
-## Estructura
+## Layout
 
 ```
-Sources/CAtomics/            cargas y guardas atómicas para los parámetros
-Sources/BoosterKit/          la parte reutilizable, sin AppKit
-  Booster.swift              la versión, única fuente de verdad
-  Atomics.swift              Float y UInt32 atómicos sobre CAtomics
+Sources/CAtomics/            atomic loads and stores for the parameters
+Sources/BoosterKit/          the reusable part, no AppKit
+  Booster.swift              the version, single source of truth
+  Atomics.swift              atomic Float and UInt32 over CAtomics
   CoreAudio/
-    AudioObject.swift        envoltorio tipado de la API de propiedades, errores, traza
-    AudioDevices.swift       consultas de dispositivos, streams y observadores
-    AudioHAL.swift           lo que el motor le pide a CoreAudio, como protocolo
-    ProcessTap.swift         crear el tap y leer su formato
-    AggregateDevice.swift    crear el dispositivo agregado
+    AudioObject.swift        typed wrapper over the property API, errors, tracing
+    AudioDevices.swift       device and stream queries, observers
+    AudioHAL.swift           what the engine asks of CoreAudio, as a protocol
+    ProcessTap.swift         create the tap, read its format
+    AggregateDevice.swift    create the aggregate device
   DSP/
-    Decibels.swift           conversiones a dB y coeficientes de suavizado
-    Compressor.swift         curva de rodilla suave y makeup automático
-    Equalizer.swift          5 biquads RBJ, coeficientes recalculados en el hilo de audio
-    Limiter.swift            línea de retardo, mínimo deslizante y true peak
-    BoostProcessor.swift     la cadena
+    Decibels.swift           dB conversions and smoothing coefficients
+    Compressor.swift         soft-knee curve and automatic makeup
+    Equalizer.swift          5 RBJ biquads, coefficients recomputed on the audio thread
+    Limiter.swift            delay line, sliding-window minimum and true peak
+    BoostProcessor.swift     the chain
   Analysis/
-    SpectrumTap.swift        últimas muestras de la salida, sin locks
-    SpectrumAnalyzer.swift   FFT a bandas logarítmicas
+    SpectrumTap.swift        latest output samples, lock-free
+    SpectrumAnalyzer.swift   FFT into logarithmic bands
   Engine/
-    BoostEngine.swift        arma y desarma tap + agregado + IOProc, en orden
-    EngineController.swift   cola propia, estados y watchdog
-    IORenderer.swift         el callback: ubica el tap, procesa, reparte
-    StreamFormat.swift       qué formatos se aceptan
-Sources/subele/              el ejecutable
-  main.swift                 elige el modo según los argumentos
-  EqualizerView.swift        el ecualizador gráfico
-  MenuBarApp.swift           frente en AppKit: arma el menú y muestra el estado
-  StatusPanel.swift          el panel de arriba: medidor, slider, modo
-  StayOpenMenuRow.swift      fila de menú que no cierra el menú (presets)
-  EqualizerPreset.swift      los presets del ecualizador
-  AppSettings.swift          lo que se guarda entre sesiones
-  MenuBarIcon.swift          ícono de la barra, dibujado por código
+    BoostEngine.swift        builds and tears down tap + aggregate + IOProc, in order
+    EngineController.swift   own queue, states and watchdog
+    IORenderer.swift         the callback: locates the tap, processes, distributes
+    StreamFormat.swift       which formats are accepted
+Sources/subele/              the executable
+  main.swift                 picks a mode from the arguments
+  EqualizerView.swift        the graphical equalizer
+  MenuBarApp.swift           AppKit front end: builds the menu, shows the state
+  StatusPanel.swift          the top panel: meter, slider, mode
+  StayOpenMenuRow.swift      a menu row that doesn't close the menu (presets)
+  EqualizerPreset.swift      the equalizer presets
+  AppSettings.swift          what is kept between sessions
+  MenuBarIcon.swift          menu bar icon, drawn in code
   LevelMeterView.swift
   ConsoleMode.swift
-  Strings.swift              todo el texto visible, tipado, en dos idiomas
-Tools/make-icon.swift        genera AppIcon.icns
-Tools/make-og.swift          genera las imágenes para compartir el sitio
-Tools/thd-softclip.py        distorsión de un soft limiter por muestra, para comparar
-docs/                        el sitio: / en español, /en/ en inglés
-Tests/BoosterKitTests/       DSP, renderer, motor y controlador sobre FakeAudioHAL
+  Strings.swift              every visible string, typed, in two languages
+Tools/make-icon.swift        generates AppIcon.icns
+Tools/make-og.swift          generates the site's share images
+Tools/thd-softclip.py        distortion of a per-sample soft limiter, for comparison
+docs/                        the site: / in Spanish, /en/ in English
+Tests/BoosterKitTests/       DSP, renderer, engine and controller on FakeAudioHAL
 ```
 
-`BoosterKit` no depende de AppKit ni sabe que existe una interfaz, así que el
-motor se puede embeber en otra cosa.
+`BoosterKit` has no AppKit dependency and no knowledge of the UI, so the engine
+can be embedded in something else.
 
-## Sitio
+> Source comments are in Spanish — this is a Spanish-language project with a
+> bilingual interface. The public API names and this document are in English.
 
-[carlostapiacl.github.io/subele](https://carlostapiacl.github.io/subele/) — la página del proyecto, en `docs/`. Cuenta visitas y
-descargas con Plausible, sin cookies; la app no envía nada. Las imágenes para compartir
-se rehacen con `swift Tools/make-og.swift`.
+## Site
 
-## Licencia
+[carlostapiacl.github.io/subele](https://carlostapiacl.github.io/subele/) — the project page, in `docs/`. It counts visits and
+downloads with Plausible, without cookies; the app sends nothing. The share images are
+regenerated with `swift Tools/make-og.swift`.
+
+## License
 
 MIT © Carlos Tapia
